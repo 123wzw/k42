@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>基因组序列比对工具 - WebAssembly</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #eee;
+            min-height: 100vh;
+        }
+        
+        .header {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 1rem 2rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .header h1 {
+            font-size: 1.5rem;
+            background: linear-gradient(90deg, #00d4ff, #7c3aed);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        
+        .container {
+            display: grid;
+            grid-template-columns: 350px 1fr;
+            height: calc(100vh - 60px);
+        }
+        
+        .sidebar {
+            background: rgba(0, 0, 0, 0.2);
+            padding: 1.5rem;
+            overflow-y: auto;
+            border-right: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .main-content {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        
+        .section {
+            margin-bottom: 1.5rem;
+        }
+        
+        .section-title {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #00d4ff;
+            margin-bottom: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .file-input-wrapper {
+            position: relative;
+            margin-bottom: 1rem;
+        }
+        
+        .file-input {
+            display: none;
+        }
+        
+        .file-label {
+            display: block;
+            padding: 1rem;
+            border: 2px dashed rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: rgba(255, 255, 255, 0.05);
+        }
+        
+        .file-label:hover {
+            border-color: #00d4ff;
+            background: rgba(0, 212, 255, 0.1);
+        }
+        
+        .sequence-input {
+            width: 100%;
+            min-height: 80px;
+            padding: 0.75rem;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 6px;
+            color: #eee;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            resize: vertical;
+        }
+        
+        .sequence-input:focus {
+            outline: none;
+            border-color: #00d4ff;
+        }
+        
+        .input-group {
+            margin-bottom: 0.75rem;
+        }
+        
+        .input-group label {
+            display: block;
+            font-size: 0.8rem;
+            color: #aaa;
+            margin-bottom: 0.25rem;
+        }
+        
+        .input-group input[type="number"] {
+            width: 100%;
+            padding: 0.5rem;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 4px;
+            color: #eee;
+        }
+        
+        .btn {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+            margin-bottom: 0.5rem;
+        }
+        
+        .btn-primary {
+            background: linear-gradient(90deg, #00d4ff, #7c3aed);
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(0, 212, 255, 0.3);
+        }
+        
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.1);
+            color: #eee;
+        }
+        
+        .btn-secondary:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        
+        .sequence-list {
+            max-height: 200px;
+            overflow-y: auto;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 6px;
+        }
+        
+        .sequence-item {
+            padding: 0.5rem 0.75rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        
+        .sequence-item:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+        
+        .sequence-item.selected {
+            background: rgba(0, 212, 255, 0.2);
+            border-left: 3px solid #00d4ff;
+        }
+        
+        .sequence-item .header {
+            font-size: 0.8rem;
+            color: #00d4ff;
+            background: none;
+            padding: 0;
+            border: none;
+            margin-bottom: 0.25rem;
+        }
+        
+        .sequence-item .length {
+            font-size: 0.7rem;
+            color: #888;
+        }
+        
+        .stats-box {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 6px;
+            padding: 1rem;
+        }
+        
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 0.5rem;
+            font-size: 0.85rem;
+        }
+        
+        .stat-row:last-child {
+            margin-bottom: 0;
+        }
+        
+        .stat-label {
+            color: #aaa;
+        }
+        
+        .stat-value {
+            font-weight: 600;
+            color: #00d4ff;
+        }
+        
+        .canvas-container {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+            background: #0d1117;
+        }
+        
+        #alignmentCanvas {
+            display: block;
+            cursor: grab;
+        }
+        
+        #alignmentCanvas:active {
+            cursor: grabbing;
+        }
+        
+        .toolbar {
+            background: rgba(0, 0, 0, 0.5);
+            padding: 0.75rem 1rem;
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .toolbar-btn {
+            padding: 0.5rem 0.75rem;
+            background: rgba(255, 255, 255, 0.1);
+            border: none;
+            border-radius: 4px;
+            color: #eee;
+            cursor: pointer;
+            transition: background 0.2s;
+            font-size: 0.8rem;
+        }
+        
+        .toolbar-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        
+        .zoom-info {
+            margin-left: auto;
+            font-size: 0.8rem;
+            color: #aaa;
+        }
+        
+        .legend {
+            display: flex;
+            gap: 1rem;
+            font-size: 0.75rem;
+            padding: 0.5rem 1rem;
+            background: rgba(0, 0, 0, 0.3);
+        }
+        
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        
+        .legend-color {
+            width: 12px;
+            height: 12px;
+            border-radius: 2px;
+        }
+        
+        .result-panel {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            background: rgba(0, 0, 0, 0.8);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            padding: 1rem;
+            min-width: 200px;
+            backdrop-filter: blur(10px);
+        }
+        
+        .result-title {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #00d4ff;
+            margin-bottom: 0.75rem;
+        }
+        
+        .loading {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 2rem 3rem;
+            border-radius: 12px;
+            text-align: center;
+            z-index: 1000;
+        }
+        
+        .loading.show {
+            display: block;
+        }
+        
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid rgba(255, 255, 255, 0.1);
+            border-top-color: #00d4ff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 1rem;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        .model-list {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 6px;
+            max-height: 150px;
+            overflow-y: auto;
+        }
+        
+        .model-item {
+            padding: 0.5rem 0.75rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .model-name {
+            font-size: 0.8rem;
+        }
+        
+        .model-size {
+            font-size: 0.7rem;
+            color: #888;
+        }
+        
+        .download-btn {
+            padding: 0.25rem 0.5rem;
+            font-size: 0.7rem;
+            background: #00d4ff;
+            color: #000;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        
+        .snp-tooltip {
+            position: absolute;
+            background: rgba(13, 17, 23, 0.95);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            padding: 12px;
+            min-width: 240px;
+            max-width: 320px;
+            z-index: 100;
+            pointer-events: auto;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+        
+        .snp-tooltip-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        
+        .snp-tooltip-title {
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: #00d4ff;
+        }
+        
+        .snp-tooltip-close {
+            background: none;
+            border: none;
+            color: #888;
+            cursor: pointer;
+            font-size: 1.2rem;
+            line-height: 1;
+        }
+        
+        .snp-tooltip-close:hover {
+            color: #fff;
+        }
+        
+        .snp-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+        
+        .snp-badge.benign { background: #2ecc71; color: #fff; }
+        .snp-badge.uncertain { background: #f39c12; color: #fff; }
+        .snp-badge.pathogenic { background: #e74c3c; color: #fff; }
+        
+        .snp-detail-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 4px 0;
+            font-size: 0.8rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .snp-detail-row:last-child {
+            border-bottom: none;
+        }
+        
+        .snp-detail-label {
+            color: #888;
+        }
+        
+        .snp-detail-value {
+            color: #eee;
+            font-weight: 500;
+        }
+        
+        .snp-description {
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            font-size: 0.8rem;
+            color: #aaa;
+            line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🧬 基因组序列比对工具 - WebAssembly</h1>
+    </div>
+    
+    <div class="container">
+        <div class="sidebar">
+            <div class="section">
+                <div class="section-title">FASTA 文件</div>
+                <div class="file-input-wrapper">
+                    <input type="file" id="fastaInput" class="file-input" accept=".fasta,.fa,.txt">
+                    <label for="fastaInput" class="file-label">
+                        📁 点击或拖放 FASTA 文件
+                    </label>
+                </div>
+                <div id="sequenceList" class="sequence-list"></div>
+            </div>
+            
+            <div class="section">
+                <div class="section-title">序列输入</div>
+                <div class="input-group">
+                    <label>序列 1</label>
+                    <textarea id="seq1Input" class="sequence-input" placeholder="输入 DNA 序列..."></textarea>
+                </div>
+                <div class="input-group">
+                    <label>序列 2</label>
+                    <textarea id="seq2Input" class="sequence-input" placeholder="输入 DNA 序列..."></textarea>
+                </div>
+                <button id="swapBtn" class="btn btn-secondary">↔️ 交换序列</button>
+            </div>
+            
+            <div class="section">
+                <div class="section-title">比对参数</div>
+                <div class="input-group">
+                    <label>匹配得分</label>
+                    <input type="number" id="matchScore" value="5">
+                </div>
+                <div class="input-group">
+                    <label>错配罚分</label>
+                    <input type="number" id="mismatchPenalty" value="-4">
+                </div>
+                <div class="input-group">
+                    <label>空位罚分</label>
+                    <input type="number" id="gapPenalty" value="-4">
+                </div>
+                <button id="alignBtn" class="btn btn-primary">🔬 开始比对</button>
+            </div>
+            
+            <div class="section">
+                <div class="section-title">序列信息</div>
+                <div id="seqStats" class="stats-box">
+                    <div class="stat-row">
+                        <span class="stat-label">长度:</span>
+                        <span class="stat-value">-</span>
+                    </div>
+                    <div class="stat-row">
+                        <span class="stat-label">GC 含量:</span>
+                        <span class="stat-value">-</span>
+                    </div>
+                    <div class="stat-row">
+                        <span class="stat-label">A/T/G/C:</span>
+                        <span class="stat-value">-</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="section">
+                <div class="section-title">预训练模型</div>
+                <button id="loadModelsBtn" class="btn btn-secondary">📥 从服务器加载模型列表</button>
+                <div id="modelList" class="model-list" style="margin-top: 0.5rem;"></div>
+            </div>
+        </div>
+        
+        <div class="main-content">
+            <div class="toolbar">
+                <button class="toolbar-btn" id="zoomInBtn">➕ 放大</button>
+                <button class="toolbar-btn" id="zoomOutBtn">➖ 缩小</button>
+                <button class="toolbar-btn" id="resetViewBtn">🔄 重置视图</button>
+                <button class="toolbar-btn" id="loadSnpsBtn" style="background: linear-gradient(90deg, #e74c3c, #c0392b);">🔬 加载 SNP 注释</button>
+                <button class="toolbar-btn" id="toggleSnpsBtn" style="display: none;">👁️ 隐藏 SNP</button>
+                <button class="toolbar-btn" id="exportBtn">💾 导出结果</button>
+                <div class="zoom-info">缩放: <span id="zoomLevel">100</span>%</div>
+            </div>
+            
+            <div class="legend">
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #2ecc71;"></div>
+                    <span>匹配</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #e74c3c;"></div>
+                    <span>错配</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #95a5a6;"></div>
+                    <span>空位</span>
+                </div>
+                <div style="width: 1px; height: 20px; background: rgba(255,255,255,0.2); margin: 0 0.5rem;"></div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #e74c3c;"></div>
+                    <span>致病性 SNP</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #f39c12;"></div>
+                    <span>意义未明</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #2ecc71;"></div>
+                    <span>良性 SNP</span>
+                </div>
+            </div>
+            
+            <div class="canvas-container">
+                <canvas id="alignmentCanvas"></canvas>
+                <div id="resultPanel" class="result-panel" style="display: none;">
+                    <div class="result-title">比对结果</div>
+                    <div class="stat-row">
+                        <span class="stat-label">得分:</span>
+                        <span class="stat-value" id="resultScore">-</span>
+                    </div>
+                    <div class="stat-row">
+                        <span class="stat-label">一致性:</span>
+                        <span class="stat-value" id="resultIdentity">-</span>
+                    </div>
+                    <div class="stat-row">
+                        <span class="stat-label">比对长度:</span>
+                        <span class="stat-value" id="resultLength">-</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="loading" class="loading">
+        <div class="spinner"></div>
+        <div id="loadingText">处理中...</div>
+        <div id="loadingProgress" style="display: none; margin-top: 1rem;">
+            <div style="background: rgba(255,255,255,0.1); border-radius: 4px; height: 8px; overflow: hidden;">
+                <div id="loadingProgressBar" style="background: linear-gradient(90deg, #00d4ff, #7c3aed); height: 100%; width: 0%; transition: width 0.3s;"></div>
+            </div>
+            <div id="loadingProgressText" style="margin-top: 0.5rem; font-size: 0.8rem; color: #aaa;">0%</div>
+        </div>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+</body>
+</html>
